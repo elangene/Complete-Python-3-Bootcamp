@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TCOn Monitor</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" />
+  <style>
+    :root {
+      --tcon-green: #2ecc71;
+      --tcon-red:   #e74c3c;
+      --tcon-gray:  #7f8c8d;
+      --bg:         #0f172a;
+      --surface:    #1e293b;
+      --border:     #334155;
+      --text:       #e2e8f0;
+      --muted:      #94a3b8;
+    }
+
+    body          { background: var(--bg); color: var(--text); font-family: "Segoe UI", system-ui, sans-serif; }
+    .navbar       { background: var(--surface); border-bottom: 1px solid var(--border); }
+    .card         { background: var(--surface); border: 1px solid var(--border); }
+    .card-header  { border-bottom: 1px solid var(--border); }
+
+    /* status badge */
+    .badge-on     { background: var(--tcon-green) !important; color: #000; }
+    .badge-off    { background: var(--tcon-red)   !important; }
+    .badge-unknown{ background: var(--tcon-gray)  !important; }
+
+    /* device card */
+    .device-card  { transition: transform .15s; }
+    .device-card:hover { transform: translateY(-2px); }
+    .device-icon  { font-size: 2rem; }
+    .dot          { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+    .dot-on       { background: var(--tcon-green); box-shadow: 0 0 6px var(--tcon-green); animation: pulse 2s infinite; }
+    .dot-off      { background: var(--tcon-red); }
+    .dot-unknown  { background: var(--tcon-gray); }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50%       { opacity: .4; }
+    }
+
+    /* history / schedules table */
+    .table { color: var(--text); }
+    .table > :not(caption) > * > * { background: transparent; color: inherit; border-color: var(--border); }
+    .table-hover tbody tr:hover > * { background: rgba(255,255,255,.04); }
+
+    /* alert items */
+    .alert-item   { border-left: 3px solid var(--tcon-green); padding: .4rem .75rem; margin-bottom: .35rem;
+                    background: rgba(46,204,113,.08); border-radius: 0 4px 4px 0; font-size: .85rem; }
+    .alert-item.off { border-left-color: var(--tcon-red); background: rgba(231,76,60,.08); }
+
+    /* stat cards */
+    .stat-val     { font-size: 2rem; font-weight: 700; }
+
+    /* refresh indicator */
+    #refresh-bar  { position: fixed; top: 0; left: 0; height: 2px; background: #3b82f6; transition: width .3s; z-index: 9999; }
+
+    /* scrollable panels */
+    .scroll-panel { max-height: 340px; overflow-y: auto; }
+    .scroll-panel::-webkit-scrollbar { width: 4px; }
+    .scroll-panel::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+  </style>
+</head>
+<body>
+
+<div id="refresh-bar" style="width:0"></div>
+
+<!-- Navbar -->
+<nav class="navbar navbar-dark px-3 py-2 mb-4">
+  <span class="navbar-brand fw-bold">
+    <i class="bi bi-droplet-fill text-info me-2"></i>TCOn Monitor
+  </span>
+  <div class="d-flex align-items-center gap-3">
+    <span id="last-update" class="text-muted small"></span>
+    <button class="btn btn-sm btn-outline-secondary" onclick="refreshAll()">
+      <i class="bi bi-arrow-clockwise"></i> Refresh
+    </button>
+  </div>
+</nav>
+
+<div class="container-fluid px-4">
+
+  <!-- Summary row -->
+  <div class="row g-3 mb-4">
+    <div class="col-6 col-md-3">
+      <div class="card text-center p-3">
+        <div class="text-muted small mb-1"><i class="bi bi-cpu me-1"></i>Total Devices</div>
+        <div class="stat-val" id="stat-total">—</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="card text-center p-3">
+        <div class="text-muted small mb-1"><i class="bi bi-power me-1 text-success"></i>Running</div>
+        <div class="stat-val text-success" id="stat-on">—</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="card text-center p-3">
+        <div class="text-muted small mb-1"><i class="bi bi-stop-circle me-1 text-danger"></i>Off</div>
+        <div class="stat-val text-danger" id="stat-off">—</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="card text-center p-3">
+        <div class="text-muted small mb-1"><i class="bi bi-bell me-1 text-warning"></i>Alerts</div>
+        <div class="stat-val text-warning" id="stat-alerts">—</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Device cards -->
+  <div class="card mb-4">
+    <div class="card-header d-flex justify-content-between align-items-center py-2 px-3">
+      <span><i class="bi bi-hdd-rack me-2 text-info"></i>Motors &amp; Valves</span>
+      <span class="badge bg-secondary" id="device-count">0 devices</span>
+    </div>
+    <div class="card-body">
+      <div class="row g-3" id="device-grid">
+        <div class="col-12 text-center text-muted py-4">
+          <div class="spinner-border spinner-border-sm me-2"></div>Loading devices…
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="row g-4 mb-4">
+
+    <!-- Activity History -->
+    <div class="col-lg-7">
+      <div class="card h-100">
+        <div class="card-header d-flex justify-content-between align-items-center py-2 px-3">
+          <span><i class="bi bi-clock-history me-2 text-warning"></i>Activity History</span>
+          <span class="badge bg-secondary" id="history-count">0 events</span>
+        </div>
+        <div class="scroll-panel">
+          <table class="table table-sm table-hover mb-0">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Device</th>
+                <th>Action</th>
+                <th>Status</th>
+                <th>Source</th>
+              </tr>
+            </thead>
+            <tbody id="history-body">
+              <tr><td colspan="5" class="text-center text-muted py-3">
+                <div class="spinner-border spinner-border-sm me-2"></div>Loading…
+              </td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right column: Schedules + Alerts -->
+    <div class="col-lg-5 d-flex flex-column gap-4">
+
+      <!-- Schedules -->
+      <div class="card">
+        <div class="card-header d-flex justify-content-between align-items-center py-2 px-3">
+          <span><i class="bi bi-calendar-check me-2 text-primary"></i>Schedules</span>
+          <span class="badge bg-secondary" id="schedule-count">0</span>
+        </div>
+        <div class="scroll-panel">
+          <table class="table table-sm table-hover mb-0">
+            <thead>
+              <tr><th>Name</th><th>Device</th><th>Type</th><th>Next Run</th><th></th></tr>
+            </thead>
+            <tbody id="schedule-body">
+              <tr><td colspan="5" class="text-center text-muted py-3">
+                <div class="spinner-border spinner-border-sm me-2"></div>Loading…
+              </td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Live Alerts -->
+      <div class="card flex-grow-1">
+        <div class="card-header d-flex justify-content-between align-items-center py-2 px-3">
+          <span><i class="bi bi-bell-fill me-2 text-warning"></i>Live Alerts</span>
+          <button class="btn btn-sm btn-outline-danger py-0 px-2" onclick="clearAlerts()">Clear</button>
+        </div>
+        <div class="card-body scroll-panel" id="alert-list">
+          <p class="text-muted small text-center mb-0">No alerts yet.</p>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+</div><!-- /container -->
+
+<!-- Toast container -->
+<div class="position-fixed bottom-0 end-0 p-3" style="z-index:1100" id="toast-container"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+  const POLL_MS = {{ poll_interval }} * 1000;
+  let knownAlertCount = 0;
+
+  // ---------------------------------------------------------------- helpers
+
+  function fmt(ts) {
+    if (!ts) return "—";
+    try { return new Date(ts).toLocaleString(); } catch { return ts; }
+  }
+
+  function statusBadge(s) {
+    const cls = s === "on" ? "badge-on" : s === "off" ? "badge-off" : "badge-unknown";
+    return `<span class="badge ${cls}">${(s || "unknown").toUpperCase()}</span>`;
+  }
+
+  function deviceIcon(type) {
+    if (!type) return "bi-cpu";
+    const t = type.toLowerCase();
+    if (t.includes("valve")) return "bi-toggles";
+    if (t.includes("motor") || t.includes("pump")) return "bi-gear-wide-connected";
+    return "bi-hdd-stack";
+  }
+
+  function showBar() {
+    const bar = document.getElementById("refresh-bar");
+    bar.style.width = "60%";
+    setTimeout(() => bar.style.width = "100%", 200);
+    setTimeout(() => { bar.style.width = "0"; }, 600);
+  }
+
+  function toast(msg, type = "info") {
+    const id = "t" + Date.now();
+    const color = type === "warning" ? "text-bg-warning" : type === "danger" ? "text-bg-danger" : "text-bg-info";
+    const el = document.createElement("div");
+    el.innerHTML = `
+      <div id="${id}" class="toast align-items-center ${color} border-0" role="alert">
+        <div class="d-flex">
+          <div class="toast-body">${msg}</div>
+          <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button>
+        </div>
+      </div>`;
+    document.getElementById("toast-container").appendChild(el.firstElementChild);
+    new bootstrap.Toast(document.getElementById(id), {delay: 4000}).show();
+  }
+
+  // --------------------------------------------------------------- devices
+
+  async function loadStatus() {
+    const res = await fetch("/api/status");
+    const data = await res.json();
+    const grid = document.getElementById("device-grid");
+
+    document.getElementById("stat-total").textContent = data.summary.total;
+    document.getElementById("stat-on").textContent    = data.summary.on;
+    document.getElementById("stat-off").textContent   = data.summary.off;
+    document.getElementById("device-count").textContent = `${data.summary.total} device${data.summary.total !== 1 ? "s" : ""}`;
+
+    if (!data.devices.length) {
+      grid.innerHTML = `<div class="col-12 text-center text-muted py-4"><i class="bi bi-exclamation-circle me-2"></i>No devices found. Check your credentials in .env</div>`;
+      return;
+    }
+
+    grid.innerHTML = data.devices.map(d => `
+      <div class="col-6 col-md-4 col-xl-3">
+        <div class="card device-card h-100 p-3">
+          <div class="d-flex align-items-center gap-2 mb-2">
+            <span class="dot dot-${d.status}"></span>
+            <i class="bi ${deviceIcon(d.type)} device-icon text-info"></i>
+          </div>
+          <div class="fw-semibold text-truncate" title="${d.name}">${d.name}</div>
+          <div class="text-muted small mb-2">${d.type || "device"}</div>
+          ${statusBadge(d.status)}
+          ${d.online === false ? '<div class="text-danger small mt-1"><i class="bi bi-wifi-off"></i> Offline</div>' : ""}
+        </div>
+      </div>`).join("");
+
+    document.getElementById("last-update").textContent = "Updated " + new Date().toLocaleTimeString();
+  }
+
+  // --------------------------------------------------------------- history
+
+  async function loadHistory() {
+    const res = await fetch("/api/history?limit=50");
+    const data = await res.json();
+    document.getElementById("history-count").textContent = `${data.count} events`;
+    const tbody = document.getElementById("history-body");
+    if (!data.events.length) {
+      tbody.innerHTML = `<tr><td colspan="5" class="text-center text-muted py-3">No activity yet.</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = data.events.map(e => `
+      <tr>
+        <td class="text-muted small">${fmt(e.timestamp)}</td>
+        <td>${e.device_name || "—"}</td>
+        <td>${e.action || "—"}</td>
+        <td>${statusBadge(e.status)}</td>
+        <td class="text-muted small">${e.triggered_by || "—"}</td>
+      </tr>`).join("");
+  }
+
+  // ------------------------------------------------------------- schedules
+
+  async function loadSchedules() {
+    const res = await fetch("/api/schedules");
+    const data = await res.json();
+    document.getElementById("schedule-count").textContent = data.summary.active + " active";
+    const tbody = document.getElementById("schedule-body");
+    if (!data.schedules.length) {
+      tbody.innerHTML = `<tr><td colspan="5" class="text-center text-muted py-3">No schedules configured.</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = data.schedules.map(s => `
+      <tr>
+        <td>${s.name || "—"}</td>
+        <td>${s.device_name || "—"}</td>
+        <td><span class="badge bg-secondary">${s.type || "—"}</span></td>
+        <td class="text-muted small">${fmt(s.next_run) || "—"}</td>
+        <td>${s.enabled
+          ? '<span class="badge text-bg-success">Active</span>'
+          : '<span class="badge text-bg-secondary">Inactive</span>'}</td>
+      </tr>`).join("");
+  }
+
+  // ---------------------------------------------------------------- alerts
+
+  async function loadAlerts() {
+    const res = await fetch("/api/alerts");
+    const data = await res.json();
+    document.getElementById("stat-alerts").textContent = data.count;
+
+    // Toast for new alerts since last check
+    if (data.count > knownAlertCount && knownAlertCount > 0) {
+      const newest = data.alerts[0];
+      toast(`<i class="bi bi-bell-fill me-1"></i> ${newest.message}`,
+            newest.to_state === "on" ? "info" : "warning");
+    }
+    knownAlertCount = data.count;
+
+    const list = document.getElementById("alert-list");
+    if (!data.alerts.length) {
+      list.innerHTML = `<p class="text-muted small text-center mb-0">No alerts yet.</p>`;
+      return;
+    }
+    list.innerHTML = data.alerts.map(a => `
+      <div class="alert-item ${a.to_state === "off" ? "off" : ""}">
+        <span class="text-muted me-2" style="font-size:.75rem">${fmt(a.timestamp)}</span>
+        <strong>${a.device_name}</strong>: ${a.from_state?.toUpperCase()} → ${a.to_state?.toUpperCase()}
+      </div>`).join("");
+  }
+
+  function clearAlerts() {
+    document.getElementById("alert-list").innerHTML = `<p class="text-muted small text-center mb-0">Cleared.</p>`;
+    knownAlertCount = 0;
+  }
+
+  // ------------------------------------------------------------- orchestrate
+
+  async function refreshAll() {
+    showBar();
+    await Promise.all([loadStatus(), loadHistory(), loadSchedules(), loadAlerts()]);
+  }
+
+  // initial load + periodic refresh
+  refreshAll();
+  setInterval(refreshAll, POLL_MS);
+</script>
+</body>
+</html>
